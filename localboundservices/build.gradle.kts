@@ -6,13 +6,15 @@ plugins {
 android {
     namespace = "com.mel182.localboundservices"
     compileSdk {
-        version = release(37)
+        version = release(libs.versions.compileSDK.get().toInt()){
+            minorApiLevel = libs.versions.compileMinorSDK.get().toInt()
+        }
     }
 
     defaultConfig {
         applicationId = "com.mel182.localboundservices"
-        minSdk = 24
-        targetSdk = 37
+        minSdk = libs.versions.minSDK.get().toInt()
+        targetSdk = libs.versions.targetSDK.get().toInt()
         versionCode = 1
         versionName = "1.0"
 
@@ -28,8 +30,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.toVersion(libs.versions.javaVersion.get().toInt())
+        targetCompatibility = JavaVersion.toVersion(libs.versions.javaVersion.get().toInt())
     }
     buildFeatures {
         compose = true

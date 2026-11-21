@@ -26,3 +26,5 @@ rootProject.name = "Android(Internals"
 include(":app")
 include(":processdeath")
 include(":localboundservices")
+include(":boundservicemesssengerapiapp1")
+include(":boundservicemesssengerapiapp2")
