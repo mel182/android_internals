@@ -4,11 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.os.Message
-import android.os.Messenger
+import com.mel182.aidlexampleapp1.IMusicService
+import com.mel182.aidlexampleapp1.ISongNameChangedCallback
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -16,15 +14,16 @@ import kotlinx.coroutines.flow.update
 class MusicServiceController(
     private val context: Context
 ) {
-    private var serverMessenger: Messenger? = null
-    private val clientMessenger = Messenger(
-        ClientIncomingHandler(
-            onSongChanged = { songName ->
+    // Important: the aidl interface MUST match the one from the service which is 'com.mel182.aidlexampleapp1' and that's why the directory is named to same
+    private var service: IMusicService? = null // Communication layer to the other app
+    private val songChangedCallback = object: ISongNameChangedCallback.Stub() {
+        override fun onSongNameChanged(name: String?) {
+            // Gets trigger each time the song changes
+            name?.let { songName ->
                 _currentSong.update { songName }
             }
-        )
-    )
-
+        }
+    }
     private val _isConnected = MutableStateFlow(false)
     val isConnected = _isConnected.asStateFlow()
 
@@ -33,14 +32,11 @@ class MusicServiceController(
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            serverMessenger = Messenger(service)
+            this@MusicServiceController.service = IMusicService.Stub.asInterface(service) // Convert it into a Java interface so we can communicate without serializing data and such
+            this@MusicServiceController.service?.registerCallback(songChangedCallback)
+            // Update the current song since the callback happens only when the song changes
+            _currentSong.update { this@MusicServiceController.service?.currentSongName ?: "-" }
 
-            // Register to service
-            val registerMessage = Message.obtain(null, MusicServiceCommand.REGISTER.what)
-            registerMessage.replyTo = clientMessenger // Set our client instance so the server
-            // knows to which client it need to response to,
-            // Since by default it is not set
-            serverMessenger?.send(registerMessage)
             _isConnected.update { true }
         }
 
@@ -48,17 +44,21 @@ class MusicServiceController(
             // Does not get triggered when we unbind from the Service, but when
             // another occurrence happens were it failed to connect to the service.
             _isConnected.update { false }
-            serverMessenger = null
+            service = null
         }
 
         override fun onBindingDied(name: ComponentName?) {
             super.onBindingDied(name)
             _isConnected.update { false }
-            serverMessenger = null
+            service = null
         }
     }
 
     fun bind() {
+
+        if (isConnected.value)
+            return // If we are already connected to the service we don't want to send an intent
+
         Intent("com.music.AIDL_BIND_TO_MUSIC_SERVICE").also { intent -> // Bind to the external service
             intent.`package` = "com.mel182.aidlexampleapp1" // Package name containing the service
 
@@ -74,47 +74,21 @@ class MusicServiceController(
     }
 
     fun unbind() {
-        val unregisterMessage = Message.obtain(null, MusicServiceCommand.UNREGISTER.what)
-        unregisterMessage.replyTo =
-            clientMessenger // To tell the service which client wants to unregister
-        serverMessenger?.send(unregisterMessage)
+
+        if (!isConnected.value) // Check if we already disconnect from the service
+            return
+
+        service?.unregisterCallback(songChangedCallback)
 
         context.unbindService(serviceConnection)
         _isConnected.update { false } // Here is where you need to handle the '_isConnected' when the user unbind from the service
     }
 
     fun next() {
-        val nextMessage = Message.obtain(null, MusicServiceCommand.NEXT.what)
-        nextMessage.replyTo = clientMessenger // Not necessary required by it is a good practice
-        // to set it in case the server needs to reply back to the client.
-        serverMessenger?.send(nextMessage)
+        service?.next()
     }
 
     fun previous() {
-        val previousMessage = Message.obtain(null, MusicServiceCommand.PREVIOUS.what)
-        previousMessage.replyTo = clientMessenger // Not necessary required by it is a good practice
-        // to set it in case the server needs to reply back to the client.
-        serverMessenger?.send(previousMessage)
+        service?.previous()
     }
-
-    class ClientIncomingHandler(
-        private val onSongChanged: (String) -> Unit
-    ) : Handler(Looper.getMainLooper()) {
-        override fun handleMessage(msg: Message) {
-            super.handleMessage(msg)
-            val event = MusicServiceClientEvent.entries.find { it.what == msg.what }
-                ?: throw IllegalArgumentException("Invalid event")
-            when (event) {
-                MusicServiceClientEvent.SONG_CHANGED -> {
-                    val songName =
-                        msg.data.getString(MusicServiceClientEvent.SONG_CHANGED.name) ?: return
-                    onSongChanged(songName)
-                }
-            }
-        }
-    }
-}
-
-enum class MusicServiceClientEvent(val what: Int) {
-    SONG_CHANGED(0)
 }
